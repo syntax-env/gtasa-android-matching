@@ -1259,8 +1259,17 @@ void ApplyPlayerAnimation(CPed *ped, const char *animLib, const char *animName,
             CStreaming::RequestAnimations(blockIdx, STRFLAG_PRIORITY_LOAD);
             CStreaming::LoadAllRequestedModels(true);
         }
-        if (!blk || !blk->m_loaded) return;
+        if (!blk || !blk->m_loaded) {
+            POOL_LOGW("ApplyPlayerAnimation: block '%s' (idx=%d) failed to load", animLib, blockIdx);
+            return;
+        }
+    } else {
+        POOL_LOGW("ApplyPlayerAnimation: unknown block '%s'", animLib);
+        return;
     }
+
+    // SA-MP servers call ApplyAnimation(pid, lib, "null", ...) to preload an IFP library
+    if (strcasecmp(animName, "null") == 0) return;
 
     int32 flags = ABA_FLAG_ISPARTIAL;
     if (loop || (timeMs > 0 && !freeze)) flags |= ABA_FLAG_ISLOOPED;
@@ -1275,7 +1284,10 @@ void ApplyPlayerAnimation(CPed *ped, const char *animLib, const char *animName,
         animName, animLib, flags, blend, duration, false, false, false, freeze);
     if (task && ped->GetPedIntelligence()) {
         CEventScriptCommand event(CTaskManager::TASK_PRIORITY_PRIMARY, task, false);
-        ped->GetPedIntelligence()->AddEvent(event, false);
+        if (!ped->GetPedIntelligence()->AddEvent(event, false)) {
+            ped->GetPedIntelligence()->GetTaskManager()->SetTask(task, CTaskManager::TASK_PRIORITY_PRIMARY, true);
+        }
+        POOL_LOGI("ApplyPlayerAnimation: started %s:%s (flags=0x%X dur=%d)", animLib, animName, flags, duration);
     }
 }
 
@@ -1329,7 +1341,8 @@ void SetPedAttachedObject(CPed *ped, uint32_t slot, bool create, int modelId, in
         a.scale[k] = (scale && scale[k] != 0.0f) ? scale[k] : 1.0f;
     }
     a.obj = obj;
-    a.objHandle = CPools::GetObjectPool().GetIndex(obj);
+    a.objHandle = CPools::GetObjectRef(obj);
+    POOL_LOGI("SetPedAttachedObject: slot=%u model=%d bone=%d handle=0x%X", slot, modelId, a.internalBone, a.objHandle);
 }
 
 static void DrawCylinder3D(float cx, float cy, float cz, float radius, float height,
