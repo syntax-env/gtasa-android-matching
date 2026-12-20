@@ -1,4 +1,5 @@
 #include "SampClient.h"
+#include "SampRpcWorld.h"
 #include "samp_engine_hooks.h"
 
 #include <ctype.h>
@@ -452,12 +453,15 @@ static void SendInCarSync(CPlayerPed *ped, CVehicle *veh, uint16_t vehId) {
 static void SendPassengerSync(CPlayerPed *ped, CVehicle *veh, uint16_t vehId, uint8_t seatId) {
     SampPassengerSyncData sync{};
     sync.vehicleId = vehId;
-    sync.seatFlags = seatId;
 
     CWeapon *wpn = ped->GetWeapon();
     uint8_t wpnType = wpn ? (uint8_t)wpn->m_eWeaponType : 0;
     uint8_t exKeys = ConsumeAdditionalKeys();
-    sync.currentWeapon = (uint8_t)((wpnType & 0x3F) | ((exKeys & 0x03) << 6));
+    // SA-MP PASSENGER_SYNC_DATA: 16-bit packed (seat:2 | driveBy:2 | weapon:6 | exKey:2)
+    uint16_t packed = (uint16_t)((seatId & 0x03) | ((wpnType & 0x3F) << 4) | ((exKeys & 0x03) << 10));
+    sync.seatFlags = (uint8_t)(packed & 0xFF);
+    sync.currentWeapon = (uint8_t)((packed >> 8) & 0xFF);
+    PackOnFootKeys(ped, sync.lrAnalog, sync.udAnalog, sync.keys);
 
     float hp = ped->m_nHealth;
     float ar = ped->m_nArmour;
@@ -1712,6 +1716,26 @@ static void HandleIncomingPlayerSync(Packet *pkt) {
     bs.Read(sync.specialAction);
     bs.ReadVector(sync.moveSpeed[0], sync.moveSpeed[1], sync.moveSpeed[2]);
 
+    bool hasSurf = false;
+    bs.Read(hasSurf);
+    if (hasSurf) {
+        bs.Read(sync.surfInfo);
+        bs.Read(sync.surfOffsets[0]);
+        bs.Read(sync.surfOffsets[1]);
+        bs.Read(sync.surfOffsets[2]);
+    } else {
+        sync.surfInfo = 0xFFFF;
+    }
+
+    bool hasAnim = false;
+    bs.Read(hasAnim);
+    if (hasAnim) {
+        uint32_t dwAnim = 0;
+        bs.Read(dwAnim);
+        sync.animId = (uint16_t)(dwAnim & 0xFFFF);
+        sync.animFlags = (uint16_t)((dwAnim >> 16) & 0xFFFF);
+    }
+
     SampWorldPools::ApplyRemoteOnFootSync(playerId, sync);
 }
 
@@ -1752,6 +1776,17 @@ static void HandleIncomingVehicleSync(Packet *pkt) {
     bs.Read(wpnByte);
     sync.currentWeapon = wpnByte & 0x3F;
 
+    bool bCheck = false;
+    bs.Read(bCheck);
+    if (bCheck) sync.sirenOn = 1;
+    bs.Read(bCheck);
+    if (bCheck) sync.landingGearState = 1;
+    bs.Read(bCheck);
+    if (bCheck) bs.Read(sync.trainSpeed);
+    bs.Read(bCheck);
+    if (bCheck) bs.Read(sync.trailerId);
+    else sync.trailerId = 0xFFFF;
+
     SampWorldPools::ApplyRemoteInCarSync(playerId, sync);
 }
 
@@ -1777,6 +1812,37 @@ static void HandleIncomingUnoccupiedSync(Packet *pkt) {
     bs.Read(playerId);
     bs.Read((char *)&sync, sizeof(sync));
     SampWorldPools::ApplyUnoccupiedSync(sync);
+}
+
+static void HandleIncomingAimSync(Packet *pkt) {
+    if (!pkt || !pkt->data || pkt->length < 3 + sizeof(SampAimSyncData)) return;
+    RakNet::BitStream bs(pkt->data, pkt->length, false);
+    uint8_t pktId = 0;
+    uint16_t playerId = 0;
+    SampAimSyncData aim{};
+    bs.Read(pktId);
+    bs.Read(playerId);
+    bs.Read((char *)&aim, sizeof(aim));
+}
+
+static void HandleIncomingMarkersSync(Packet *pkt) {
+    if (!pkt || !pkt->data || pkt->length < 5) return;
+    RakNet::BitStream bs(pkt->data, pkt->length, false);
+    uint8_t pktId = 0;
+    int32_t count = 0;
+    bs.Read(pktId);
+    bs.Read(count);
+    if (count <= 0 || count > SampWorldPools::kMaxPlayers) return;
+    for (int32_t i = 0; i < count; ++i) {
+        uint16_t playerId = 0xFFFF;
+        bool active = false;
+        if (!bs.Read(playerId) || !bs.ReadCompressed(active)) break;
+        int16_t sx = 0, sy = 0, sz = 0;
+        if (active) {
+            if (!bs.Read(sx) || !bs.Read(sy) || !bs.Read(sz)) break;
+        }
+        SampWorldPools::SetPlayerMarker(playerId, active, (float)sx, (float)sy, (float)sz);
+    }
 }
 
 static void SendClientJoin(uint16_t playerId, uint32_t challenge) {
@@ -1909,6 +1975,7 @@ static void RegisterCoreRpcs() {
     g_rakClient->RegisterAsRemoteProcedureCall(&RPC_DestroyPickup, RPC_OnDestroyPickup);
     g_rakClient->RegisterAsRemoteProcedureCall(&RPC_ScrApplyPlayerAnimation, RPC_OnApplyPlayerAnimation);
     g_rakClient->RegisterAsRemoteProcedureCall(&RPC_ScrClearPlayerAnimations, RPC_OnClearPlayerAnimations);
+    RegisterWorldRpcs(g_rakClient);
 }
 
 static void SendSampVoiceControl(uint16_t packetType, const void *data, uint16_t len) {
@@ -2026,6 +2093,12 @@ static void OnGameProcess() {
             case ID_UNOCCUPIED_SYNC:
                 HandleIncomingUnoccupiedSync(pkt);
                 break;
+            case ID_AIM_SYNC:
+                HandleIncomingAimSync(pkt);
+                break;
+            case ID_MARKERS_SYNC:
+                HandleIncomingMarkersSync(pkt);
+                break;
             case ID_BULLET_SYNC:
                 HandleIncomingBulletSync(pkt);
                 break;
@@ -2055,6 +2128,7 @@ static void OnGameProcess() {
 
     // Smoothly interpolate all streamed remote players & vehicles
     SampWorldPools::UpdateAll(1.0f / 60.0f);
+    TickWorldRpcs(g_frameCount);
     RealLifeProtocols::Process();
 
     // Lock GTA player controls whenever an interactive CEF UI or ImGui dialog/chat is focused
@@ -2166,6 +2240,7 @@ static void OnGameShutdown() {
     SampVoiceClient::OnDisconnect();
     OmpCefHandshake::Stop();
     SampOverlay::ClearAllTextDraws();
+    ResetWorldRpcs();
     SampWorldPools::ResetAll();
     RealLifeProtocols::ResetAll();
     if (g_rakClient) {

@@ -18,6 +18,7 @@
 #include "Code/Core/Camera.h"
 #include "Code/Core/Pools.h"
 #include "Code/Core/World.h"
+#include "Code/FrontEnd/Radar.h"
 #include "Code/Maths/Quaternion.h"
 #include "Code/ModelInfo/ModelInfo.h"
 #include "Code/Objects/Object.h"
@@ -60,8 +61,11 @@ struct RemotePlayerSlot {
     float smoothSpeed = 0.0f;
     uint16_t inVehicleId = 0xFFFF;
     uint8_t seatId = 0;
+    uint16_t surfVehicleId = 0xFFFF;
+    float surfOffsets[3] = {};
     uint8_t currentWeapon = 0;
     int lastMoveState = PEDMOVE_STILL;
+    int32_t radarBlip = -1;
 };
 
 struct VehicleSlot {
@@ -126,7 +130,7 @@ struct TextLabel3DSlot {
     char text[160] = {};
 };
 
-constexpr int kMaxTextLabels3D = 2048;
+constexpr int kMaxTextLabels3D = 2048 + SampWorldPools::kMaxPlayers;  // 0..2047 server labels, 2048+playerId chat bubbles
 constexpr int kMaxPickups = 4096;
 
 struct CheckpointState {
@@ -213,11 +217,11 @@ static float QuatToHeadingRad(const float q[4]) {
 }
 
 static void ApplySampQuatToMatrix(CMatrix &mat, const float sampQ[4]) {
-    // SA-MP quaternion is (w, x, y, z); GTA's CQuaternion is (x, y, z, w) with inverted conjugate for RwMatrix.
+    // SA-MP quaternion is (w, x, y, z); GTA's CQuaternion is (x, y, z, w).
+    // CQuaternion::Set(RwMatrix) and Get(RwMatrix) are exact inverses (no Invert).
     CQuaternion q(sampQ[1], sampQ[2], sampQ[3], sampQ[0]);
     if (q.GetLengthSquared() < 0.0001f) return;
     q.Normalise();
-    q.Invert();
     RwMatrix rwMat;
     q.Get(&rwMat);
     mat.xx = rwMat.right.x; mat.yx = rwMat.right.y; mat.zx = rwMat.right.z;
@@ -231,6 +235,7 @@ namespace SampWorldPools {
 
 void ResetAll() {
     for (int i = 0; i < kMaxPlayers; ++i) {
+        if (g_players[i].radarBlip >= 0) CRadar::ClearBlip(g_players[i].radarBlip);
         RemoveRemotePlayer((uint16_t)i);
         g_players[i] = RemotePlayerSlot{};
     }
@@ -268,8 +273,19 @@ void OnServerJoin(uint16_t playerId, uint32_t color, bool isNpc, const char *nam
     }
 }
 
+void SetPlayerName(uint16_t playerId, const char *name) {
+    if (playerId >= kMaxPlayers || !name) return;
+    RemotePlayerSlot &slot = g_players[playerId];
+    strncpy(slot.name, name, sizeof(slot.name) - 1);
+    slot.name[sizeof(slot.name) - 1] = '\0';
+}
+
 void OnServerQuit(uint16_t playerId) {
     if (playerId >= kMaxPlayers) return;
+    if (g_players[playerId].radarBlip >= 0) {
+        CRadar::ClearBlip(g_players[playerId].radarBlip);
+        g_players[playerId].radarBlip = -1;
+    }
     RemoveRemotePlayer(playerId);
     g_players[playerId].connected = false;
     g_players[playerId].name[0] = '\0';
@@ -448,6 +464,10 @@ void ApplyRemoteOnFootSync(uint16_t playerId, const SampOnFootSyncData &sync) {
     slot.moveSpeed[1] = sync.moveSpeed[1];
     slot.moveSpeed[2] = sync.moveSpeed[2];
     slot.targetHeading = QuatToHeadingRad(sync.quat);
+    slot.surfVehicleId = sync.surfInfo;
+    slot.surfOffsets[0] = sync.surfOffsets[0];
+    slot.surfOffsets[1] = sync.surfOffsets[1];
+    slot.surfOffsets[2] = sync.surfOffsets[2];
 
     slot.ped->m_nHealth = (float)sync.health;
     slot.ped->m_nArmour = (float)sync.armour;
@@ -506,7 +526,9 @@ void ApplyRemotePassengerSync(uint16_t playerId, const SampPassengerSyncData &sy
     RemotePlayerSlot &pSlot = g_players[playerId];
     if (!pSlot.ped || !IsFinitePos(sync.pos[0], sync.pos[1], sync.pos[2])) return;
 
-    uint8_t seat = sync.seatFlags & 0x7F;
+    uint16_t packed = (uint16_t)sync.seatFlags | ((uint16_t)sync.currentWeapon << 8);
+    uint8_t seat = (uint8_t)(packed & 0x03);
+    uint8_t weapon = (uint8_t)((packed >> 4) & 0x3F);
     if (seat == 0) seat = 1;
     if (sync.vehicleId < kMaxVehicles && g_vehicles[sync.vehicleId].veh &&
         (pSlot.inVehicleId != sync.vehicleId || !pSlot.ped->m_nPedFlags.bInVehicle)) {
@@ -521,10 +543,31 @@ void ApplyRemotePassengerSync(uint16_t playerId, const SampPassengerSyncData &sy
     pSlot.targetPos[2] = sync.pos[2];
     pSlot.ped->m_nHealth = (float)sync.playerHealth;
     pSlot.ped->m_nArmour = (float)sync.playerArmour;
-    if (sync.currentWeapon != pSlot.currentWeapon) {
-        pSlot.currentWeapon = sync.currentWeapon;
-        EquipPedWeapon(pSlot.ped, sync.currentWeapon);
+    if (weapon != pSlot.currentWeapon) {
+        pSlot.currentWeapon = weapon;
+        EquipPedWeapon(pSlot.ped, weapon);
     }
+}
+
+static char g_markerScriptName[8] = "SAMP";
+
+void SetPlayerMarker(uint16_t playerId, bool active, float x, float y, float z) {
+    if (playerId >= kMaxPlayers) return;
+    RemotePlayerSlot &slot = g_players[playerId];
+    if (!active || !IsFinitePos(x, y, z)) {
+        if (slot.radarBlip >= 0) {
+            CRadar::ClearBlip(slot.radarBlip);
+            slot.radarBlip = -1;
+        }
+        return;
+    }
+    if (slot.radarBlip >= 0) {
+        CRadar::ClearBlip(slot.radarBlip);
+        slot.radarBlip = -1;
+    }
+    uint32_t col = slot.color ? slot.color : 0xFFFFFFFF;
+    slot.radarBlip = CRadar::SetCoordBlip(BLIPTYPE_COORDS, CVector(x, y, z), col,
+                                          BLIPDISPLAY_BLIPONLY, g_markerScriptName);
 }
 
 const char *GetPlayerName(uint16_t playerId) {
@@ -753,6 +796,8 @@ void UpdateAll(float dt) {
         }
 
         ApplySampQuatToMatrix(slot.veh->GetMatrix(), slot.targetQuat);
+        slot.veh->UpdateRwMatrix();
+        slot.veh->UpdateRwFrame();
         slot.veh->m_vecMoveSpeed = CVector(slot.moveSpeed[0], slot.moveSpeed[1], slot.moveSpeed[2]);
     }
 
@@ -767,10 +812,22 @@ void UpdateAll(float dt) {
             continue;
         }
 
-        // Advance target slightly by synced velocity (dead-reckoning between 30Hz ticks)
-        slot.targetPos[0] += slot.moveSpeed[0] * dt * 0.5f;
-        slot.targetPos[1] += slot.moveSpeed[1] * dt * 0.5f;
-        slot.targetPos[2] += slot.moveSpeed[2] * dt * 0.5f;
+        // Vehicle surfing: track relative offset on top of moving vehicle
+        if (slot.surfVehicleId != 0xFFFF && slot.surfVehicleId < kMaxVehicles) {
+            if (CVehicle *surfVeh = GetValidVehicle(g_vehicles[slot.surfVehicleId])) {
+                const CMatrix &m = surfVeh->GetMatrix();
+                const CVector &vp = surfVeh->GetPosition();
+                const float *o = slot.surfOffsets;
+                slot.targetPos[0] = vp.x + m.xx * o[0] + m.xy * o[1] + m.xz * o[2];
+                slot.targetPos[1] = vp.y + m.yx * o[0] + m.yy * o[1] + m.yz * o[2];
+                slot.targetPos[2] = vp.z + m.zx * o[0] + m.zy * o[1] + m.zz * o[2];
+            }
+        } else {
+            // Advance target slightly by synced velocity (dead-reckoning between 30Hz ticks)
+            slot.targetPos[0] += slot.moveSpeed[0] * dt * 0.5f;
+            slot.targetPos[1] += slot.moveSpeed[1] * dt * 0.5f;
+            slot.targetPos[2] += slot.moveSpeed[2] * dt * 0.5f;
+        }
 
         CVector cur = slot.ped->GetPosition();
         float dx = slot.targetPos[0] - cur.x;

@@ -88,6 +88,7 @@ void ResetAll();
 // Remote Player Pool
 void OnServerJoin(uint16_t playerId, uint32_t color, bool isNpc, const char *name);
 void OnServerQuit(uint16_t playerId);
+void SetPlayerName(uint16_t playerId, const char *name);
 void AddRemotePlayer(uint16_t playerId, uint8_t team, uint32_t skin,
                      float x, float y, float z, float rotZ, uint32_t color);
 void RemoveRemotePlayer(uint16_t playerId);
@@ -97,6 +98,7 @@ void OnRemotePlayerDeath(uint16_t playerId);
 void ApplyRemoteOnFootSync(uint16_t playerId, const SampOnFootSyncData &sync);
 void ApplyRemoteInCarSync(uint16_t playerId, const SampInCarSyncData &sync);
 void ApplyRemotePassengerSync(uint16_t playerId, const SampPassengerSyncData &sync);
+void SetPlayerMarker(uint16_t playerId, bool active, float x, float y, float z);
 const char *GetPlayerName(uint16_t playerId);
 uint32_t GetPlayerColor(uint16_t playerId);
 void UpdatePlayerScorePing(uint16_t playerId, int32_t score, uint32_t ping);
