@@ -441,6 +441,8 @@ struct Session {
     std::unordered_set<std::string> completed;
     bool downloadStarted = false;
     uint64_t lastFileDataMs = 0;
+    uint64_t lastRetryMs = 0;
+    int downloadRetries = 0;
     std::vector<std::pair<int32_t, std::string>> pendingBrowserAcks;
 
     std::mutex vfsMutex;
@@ -605,6 +607,8 @@ static void DrainKcpLocked() {
             } else {
                 g_sess.downloadStarted = true;
                 g_sess.lastFileDataMs = NowMs();
+                g_sess.lastRetryMs = g_sess.lastFileDataMs;
+                g_sess.downloadRetries = 0;
                 SendKcpLocked(EncodeClientEmit(0, "DownloadStart", {}));
                 std::vector<uint8_t> req;
                 WriteU8(req, kTypeRequestFiles);
@@ -867,11 +871,34 @@ static void WorkerLoop() {
             } else if (g_sess.state == 3 && g_sess.kcp) {
                 g_sess.kcp->update((uint32_t)now);
                 DrainKcpLocked();
-                if (g_sess.downloadStarted && !g_sess.resourcesReady &&
-                    g_sess.lastFileDataMs != 0 && (now - g_sess.lastFileDataMs) > 6000) {
-                    CEF_LOGW("CEF download stall timeout (%zu/%zu loaded) -> proceeding",
-                             g_sess.completed.size(), g_sess.manifest.size());
-                    FinishResourcesLocked();
+                if (g_sess.downloadStarted && !g_sess.resourcesReady && g_sess.lastFileDataMs != 0) {
+                    uint64_t idleMs = now - g_sess.lastFileDataMs;
+                    if (idleMs > 1500 && (now - g_sess.lastRetryMs) > 1500 && g_sess.downloadRetries < 4) {
+                        std::vector<std::pair<std::string, std::string>> missing;
+                        for (const auto &kv : g_sess.manifest) {
+                            if (g_sess.completed.find(kv.first) == g_sess.completed.end()) {
+                                missing.emplace_back(kv.second.resource, kv.second.path);
+                            }
+                        }
+                        if (!missing.empty()) {
+                            g_sess.downloadRetries++;
+                            g_sess.lastRetryMs = now;
+                            std::vector<uint8_t> req;
+                            WriteU8(req, kTypeRequestFiles);
+                            WriteU16(req, (uint16_t)missing.size());
+                            for (const auto &f : missing) {
+                                WriteStr(req, f.first);
+                                WriteStr(req, f.second);
+                            }
+                            SendKcpLocked(req);
+                            CEF_LOGI("Re-requesting %zu missing CEF UI pack(s) (retry %d/4)...",
+                                     missing.size(), g_sess.downloadRetries);
+                        }
+                    } else if (idleMs > 12000) {
+                        CEF_LOGW("CEF download stall timeout (%zu/%zu loaded) -> proceeding",
+                                 g_sess.completed.size(), g_sess.manifest.size());
+                        FinishResourcesLocked();
+                    }
                 }
             }
         }

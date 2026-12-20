@@ -473,6 +473,7 @@ void RPC_OnSetPlayerAttachedObject(RPCParameters *params) {
     bs.Read((char *)rot, sizeof(rot));
     bs.Read((char *)scale, sizeof(scale));
     bs.Read((char *)col, sizeof(col));
+    RW_LOGI("RPC_SetPlayerAttachedObject: pid=%u slot=%u model=%u bone=%u", playerId, slot, modelId, boneId);
     SampWorldPools::SetPedAttachedObject(ped, slot, true, (int)modelId, (int)boneId, offset, rot, scale);
 }
 

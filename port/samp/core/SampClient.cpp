@@ -35,8 +35,10 @@ extern void gen_auth_key(char *buf, char *auth_in);
 #include "Code/Core/Clock.h"
 #include "Code/Core/Game.h"
 #include "Code/Core/Pad.h"
+#include "Code/Core/Timer.h"
 #include "Code/Core/World.h"
 #include "Code/Core/fileMgr.h"
+#include "Code/FrontEnd/TouchInterface.h"
 #include "Code/Maths/Quaternion.h"
 #include "Code/Peds/PlayerPed.h"
 #include "Code/Renderer/Streaming.h"
@@ -266,6 +268,23 @@ static void GiveLocalWeapon(int weaponId, int ammo) {
     ped->GiveWeapon((eWeaponType)weaponId, (UInt32)ammo, true);
 }
 
+static void UnlockGameControls() {
+    static bool s_touchWidgetsReady = false;
+    if (!s_touchWidgetsReady) {
+        CTouchInterface::CreateAll();
+        s_touchWidgetsReady = true;
+    }
+    CTimer::EndUserPause();
+    if (CPad *pad = CPad::GetPad(0)) {
+        pad->Clear(false, true);
+        pad->ClearKeyBoardHistory();
+        pad->ClearMouseHistory();
+        pad->bUsingDebugPlayerFreeze = false;
+        pad->JustOutOfFrontEnd = true;
+        pad->DisablePlayerControls = 0;
+    }
+}
+
 static void PerformLocalSpawn() {
     CPlayerPed *ped = GetLocalPed();
     if (!ped) {
@@ -288,10 +307,11 @@ static void PerformLocalSpawn() {
 
     g_serverControllable = true;
     g_cefControlsLocked = OmpCefHandshake::HasFocusedBrowser() || SampOverlay::IsInputCaptured();
-    CPad *pad = CPad::GetPad(0);
-    if (pad) {
+    if (!g_cefControlsLocked) {
+        UnlockGameControls();
+    } else if (CPad *pad = CPad::GetPad(0)) {
         pad->Clear(false, true);
-        pad->DisablePlayerControls = g_cefControlsLocked ? 1 : 0;
+        pad->DisablePlayerControls = 1;
     }
 
     g_wasDead = false;
@@ -925,8 +945,7 @@ static void RPC_OnTogglePlayerControllable(RPCParameters *params) {
     g_serverControllable = (controllable != 0);
     if (CPad *pad = CPad::GetPad(0)) {
         if (g_serverControllable && !g_cefControlsLocked) {
-            pad->Clear(false, true);
-            pad->DisablePlayerControls = 0;
+            UnlockGameControls();
         } else {
             pad->DisablePlayerControls = 0x20; // PLAYERCONTROL_SCRIPT
         }
@@ -1654,6 +1673,8 @@ static void RPC_OnApplyPlayerAnimation(RPCParameters *params) {
 
     CPed *ped = (playerId == g_localPlayerId) ? (CPed *)GetLocalPed()
                                               : SampWorldPools::GetRemotePlayerPed(playerId);
+    SAMP_LOGI("RPC_ApplyAnim: pid=%u %s:%s delta=%.1f loop=%d lock=(%d,%d) freeze=%d time=%u ped=%p",
+              playerId, lib, name, fDelta, loop ? 1 : 0, lockX ? 1 : 0, lockY ? 1 : 0, freeze ? 1 : 0, timeMs, ped);
     if (ped) {
         SampWorldPools::ApplyPlayerAnimation(ped, lib, name, fDelta, loop, lockX, lockY, freeze, timeMs);
     }
@@ -2136,13 +2157,10 @@ static void OnGameProcess() {
         bool wantLock = OmpCefHandshake::HasFocusedBrowser() || SampOverlay::IsInputCaptured();
         if (wantLock != g_cefControlsLocked) {
             g_cefControlsLocked = wantLock;
-            if (CPad *pad = CPad::GetPad(0)) {
-                if (g_serverControllable && !g_cefControlsLocked) {
-                    pad->Clear(false, true);
-                    pad->DisablePlayerControls = 0;
-                } else {
-                    pad->DisablePlayerControls = 0x20;
-                }
+            if (g_serverControllable && !g_cefControlsLocked) {
+                UnlockGameControls();
+            } else if (CPad *pad = CPad::GetPad(0)) {
+                pad->DisablePlayerControls = 0x20;
             }
         }
     }

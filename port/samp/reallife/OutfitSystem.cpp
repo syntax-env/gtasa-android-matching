@@ -1202,6 +1202,9 @@ bool RenderLayer(const std::string& relDffPath,
     if (doubleSided) {
         RwRenderStateSet(rwRENDERSTATECULLMODE, RWRSTATE(rwCULLMODECULLBACK));
     }
+    if (alphaBlend) {
+        RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, RWRSTATE(FALSE));
+    }
 
     // Restore original frame immediately so cached atomic never holds a dangling ped frame
     if (cc->origFrame) {
@@ -1278,6 +1281,7 @@ bool COutfitSystem::RenderOutfitOnPed(CPed* ped, const PlayerOutfitState& outfit
     if (!ped || !ped->m_pRwObject || !outfit.IsActive()) return false;
     if (!EnsureCatalogLoaded()) return false;
 
+    ped->UpdateRpHAnim();
     RpClump* clump = reinterpret_cast<RpClump*>(ped->m_pRwObject);
     RpHAnimHierarchy* hierarchy = GetAnimHierarchyFromSkinClump(clump);
     RwFrame* pedFrame = reinterpret_cast<RwFrame*>(clump->object.parent);
