@@ -1256,6 +1256,11 @@ void ApplyPlayerAnimation(CPed *ped, const char *animLib, const char *animName,
     if (blockIdx >= 0) {
         CAnimBlock *blk = CAnimManager::GetAnimationBlock(blockIdx);
         if (blk && !blk->m_loaded) {
+            // GTA:SA CStreaming::GetNextFileOnCd blocks all IFP loads until MODEL_MALE01 (0) is loaded
+            if (!CStreaming::HasModelLoaded(0) && CStreaming::HasValidStreamEntry(0)) {
+                CStreaming::RequestModel(0, STRFLAG_DONTDELETE | STRFLAG_PRIORITY_LOAD);
+                CStreaming::LoadAllRequestedModels(true);
+            }
             CStreaming::RequestAnimations(blockIdx, STRFLAG_PRIORITY_LOAD);
             CStreaming::LoadAllRequestedModels(false);
         }

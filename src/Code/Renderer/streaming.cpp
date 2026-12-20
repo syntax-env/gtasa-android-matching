@@ -289,6 +289,7 @@ void CStreaming::InitImageList()
     AddImageToList("TEXDB\\GTA_INT.IMG", true);
     AddImageToList("TEXDB\\SAMP.IMG", true);
     AddImageToList("TEXDB\\SAMPCOL.IMG", true);
+    AddImageToList("ANIM\\ANIM.IMG", true);
 #else
     gGta3ImageIndex = AddImageToList("TEXDB\\GTA3.IMG", true);
     AddImageToList("TEXDB\\GTA_INT.IMG", true);
