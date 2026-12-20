@@ -63,6 +63,7 @@ static void SyncOverlayGeometry(bool force = false) {
         int w = sr.right - sr.left;
         int h = sr.bottom - sr.top;
         if (w > 0 && h > 0) {
+            printf("[GTASA-Win] WebView2 SyncOverlayGeometry: (%ld,%ld) %dx%d\n", sr.left, sr.top, w, h);
             SetWindowPos(g_overlayHwnd, HWND_TOP, sr.left, sr.top, w, h,
                          SWP_NOACTIVATE | (g_visible ? SWP_SHOWWINDOW : 0));
             if (g_controller) {
@@ -80,11 +81,13 @@ static void SetWebViewInputEnabled(bool enabled) {
 
     LONG_PTR ex = GetWindowLongPtrA(g_overlayHwnd, GWL_EXSTYLE);
     if (enabled) {
-        ex &= ~(WS_EX_TRANSPARENT | WS_EX_NOACTIVATE);
+        ex &= ~(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE);
     } else {
-        ex |= (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE);
+        ex |= (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE);
     }
     SetWindowLongPtrA(g_overlayHwnd, GWL_EXSTYLE, ex);
+    MARGINS margins = {-1, -1, -1, -1};
+    DwmExtendFrameIntoClientArea(g_overlayHwnd, &margins);
     if (enabled) {
         SetWindowPos(g_overlayHwnd, HWND_TOP, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
