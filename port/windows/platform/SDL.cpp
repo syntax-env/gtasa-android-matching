@@ -26,6 +26,8 @@ static SDL_Window *Window = NULL;
 static SDL_GLContext Context = NULL;
 static SDL_GameController *Controllers[4];
 
+static bool g_isBorderlessFullscreen = true;
+
 // Window & GLES2 (via ANGLE Direct3D 11)
 
 bool NVEventEGLInit()
@@ -34,16 +36,23 @@ bool NVEventEGLInit()
         return true;
 
     SDL_SetHint(SDL_HINT_OPENGL_ES_DRIVER, "1");
+    SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
     SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
 
+    SDL_Rect displayBounds{0, 0, windowSize[0], windowSize[1]};
+    SDL_GetDisplayBounds(0, &displayBounds);
+    windowSize[0] = displayBounds.w;
+    windowSize[1] = displayBounds.h;
+
     Window = SDL_CreateWindow("Real Life Roleplay - Hookless SA-MP (PC)",
-                              SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                              displayBounds.x, displayBounds.y,
                               windowSize[0], windowSize[1],
-                              SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN_DESKTOP);
+                              SDL_WINDOW_OPENGL | SDL_WINDOW_BORDERLESS);
+    g_isBorderlessFullscreen = true;
     if (!Window || !(Context = SDL_GL_CreateContext(Window)))
     {
         fprintf(stderr, "couldn't create SDL/ANGLE window: %s\n", SDL_GetError());
@@ -52,7 +61,7 @@ bool NVEventEGLInit()
     SDL_GetWindowSize(Window, &windowSize[0], &windowSize[1]);
     SDL_GL_SetSwapInterval(0);
     SDL_GL_MakeCurrent(Window, NULL);
-    printf("[GTASA-Win] SDL/ANGLE fullscreen window + GLES2 context created (%dx%d)\n", windowSize[0], windowSize[1]);
+    printf("[GTASA-Win] SDL/ANGLE borderless fullscreen window + GLES2 context created (%dx%d)\n", windowSize[0], windowSize[1]);
 #if defined(_WIN32) && defined(SAMP_BUILD)
     {
         SDL_SysWMinfo wmInfo;
@@ -411,14 +420,29 @@ int32_t NVEventGetNextEvent(NVEvent *ev, int waitMSecs)
                 event.key.keysym.scancode == SDL_SCANCODE_RETURN &&
                 (event.key.keysym.mod & KMOD_ALT) && Window)
             {
-                Uint32 flags = SDL_GetWindowFlags(Window);
-                bool isFs = (flags & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
-                SDL_SetWindowFullscreen(Window, isFs ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
-                if (isFs)
+                g_isBorderlessFullscreen = !g_isBorderlessFullscreen;
+                if (g_isBorderlessFullscreen)
                 {
+                    int dispIdx = SDL_GetWindowDisplayIndex(Window);
+                    if (dispIdx < 0) dispIdx = 0;
+                    SDL_Rect bounds{0, 0, 1920, 1080};
+                    SDL_GetDisplayBounds(dispIdx, &bounds);
+                    SDL_SetWindowBordered(Window, SDL_FALSE);
+                    SDL_SetWindowPosition(Window, bounds.x, bounds.y);
+                    SDL_SetWindowSize(Window, bounds.w, bounds.h);
+                }
+                else
+                {
+                    SDL_SetWindowBordered(Window, SDL_TRUE);
+                    SDL_SetWindowResizable(Window, SDL_TRUE);
                     SDL_SetWindowSize(Window, 1280, 720);
                     SDL_SetWindowPosition(Window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
                 }
+#if defined(_WIN32) && defined(SAMP_BUILD)
+                int curW = 0, curH = 0;
+                SDL_GetWindowSize(Window, &curW, &curH);
+                CefWebView2Win::Resize(curW, curH);
+#endif
                 break;
             }
 #if defined(_WIN32) && defined(SAMP_BUILD)

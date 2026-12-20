@@ -85,24 +85,28 @@ static void SetWebViewInputEnabled(bool enabled) {
         ex |= (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE);
     }
     SetWindowLongPtrA(g_overlayHwnd, GWL_EXSTYLE, ex);
-    SetWindowPos(g_overlayHwnd, nullptr, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-
     if (enabled) {
+        SetWindowPos(g_overlayHwnd, HWND_TOP, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+        SetForegroundWindow(g_overlayHwnd);
         if (g_controller) {
             g_controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
         }
-    } else if (g_parentHwnd) {
-        HWND fg = GetForegroundWindow();
-        DWORD curTid = GetCurrentThreadId();
-        DWORD fgTid = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
-        if (fgTid && fgTid != curTid) AttachThreadInput(fgTid, curTid, TRUE);
-        SetForegroundWindow(g_parentHwnd);
-        SetActiveWindow(g_parentHwnd);
-        SetFocus(g_parentHwnd);
-        if (fgTid && fgTid != curTid) AttachThreadInput(fgTid, curTid, FALSE);
-        printf("[GTASA-Win] Reclaimed focus to SDL HWND: %s\n",
-               (GetFocus() == g_parentHwnd) ? "OK" : "FAILED");
+    } else {
+        SetWindowPos(g_overlayHwnd, nullptr, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        if (g_parentHwnd) {
+            HWND fg = GetForegroundWindow();
+            DWORD curTid = GetCurrentThreadId();
+            DWORD fgTid = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+            if (fgTid && fgTid != curTid) AttachThreadInput(fgTid, curTid, TRUE);
+            SetForegroundWindow(g_parentHwnd);
+            SetActiveWindow(g_parentHwnd);
+            SetFocus(g_parentHwnd);
+            if (fgTid && fgTid != curTid) AttachThreadInput(fgTid, curTid, FALSE);
+            printf("[GTASA-Win] Reclaimed focus to SDL HWND: %s\n",
+                   (GetFocus() == g_parentHwnd) ? "OK" : "FAILED");
+        }
     }
 }
 
