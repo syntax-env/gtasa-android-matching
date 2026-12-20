@@ -2264,6 +2264,7 @@ void RegisterClientHooks() {
     h.on_game_process = OnGameProcess;
     h.on_render_world = OnRenderWorld;
     h.on_render_2d = OnRender2D;
+    h.on_render_ped = RealLifeProtocols::OnRenderPed;
     h.on_touch_event = OnTouchEvent;
     h.on_game_shutdown = OnGameShutdown;
 }

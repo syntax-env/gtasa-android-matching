@@ -18,10 +18,13 @@
 #include "Code/Core/Camera.h"
 #include "Code/Core/Pools.h"
 #include "Code/Core/World.h"
+#include "Code/Event/Events.h"
 #include "Code/FrontEnd/Radar.h"
 #include "Code/Maths/Quaternion.h"
 #include "Code/ModelInfo/ModelInfo.h"
+#include "Code/Objects/CutsceneObject.h"
 #include "Code/Objects/Object.h"
+#include "Code/RwStuff/handy.h"
 #include "Code/Peds/CivilianPed.h"
 #include "Code/Peds/Ped.h"
 #include "Code/Peds/PedIntelligence.h"
@@ -33,6 +36,9 @@
 #include "Code/Vehicles/Vehicle.h"
 #include "Code/Weapons/WeaponInfo.h"
 #include "RWMBR/SDK/src/pipe/p2/baim3d.h"
+#include "RWMBR/SDK/src/plcore/bamatrix.h"
+#include "RWMBR/SDK/plugin/hanim/rphanim.h"
+#include "RWMBR/SDK/include/mbr/rpskin.h"
 
 #include "ui/SampOverlay.h"
 
@@ -132,6 +138,20 @@ struct TextLabel3DSlot {
 
 constexpr int kMaxTextLabels3D = 2048 + SampWorldPools::kMaxPlayers;  // 0..2047 server labels, 2048+playerId chat bubbles
 constexpr int kMaxPickups = 4096;
+constexpr int kMaxAttachedObjects = 256;
+
+struct AttachedObjectSlot {
+    bool active = false;
+    CPed *ped = nullptr;
+    uint32_t slot = 0;
+    int modelId = 0;
+    int internalBone = 3;
+    float offset[3] = {};
+    float rot[3] = {};
+    float scale[3] = {1.0f, 1.0f, 1.0f};
+    CObject *obj = nullptr;
+    int32 objHandle = -1;
+};
 
 struct CheckpointState {
     bool active = false;
@@ -173,6 +193,7 @@ VehicleSlot g_vehicles[SampWorldPools::kMaxVehicles];
 ObjectSlot g_objects[SampWorldPools::kMaxObjects];
 TextLabel3DSlot g_labels3D[kMaxTextLabels3D];
 PickupSlot g_pickups[kMaxPickups];
+AttachedObjectSlot g_attached[kMaxAttachedObjects];
 CheckpointState g_checkpoint;
 RaceCheckpointState g_raceCheckpoint;
 SampWorldPools::SampPickupTriggerFn g_onPickupTrigger = nullptr;
@@ -253,6 +274,15 @@ void ResetAll() {
     for (int i = 0; i < kMaxPickups; ++i) {
         DestroyPickup(i);
         g_pickups[i] = PickupSlot{};
+    }
+    for (int i = 0; i < kMaxAttachedObjects; ++i) {
+        if (g_attached[i].obj) {
+            if (CObject *o = CPools::GetObjectPool().GetAt(g_attached[i].objHandle)) {
+                CWorld::Remove(o);
+                delete o;
+            }
+        }
+        g_attached[i] = AttachedObjectSlot{};
     }
     g_checkpoint = CheckpointState{};
     g_raceCheckpoint = RaceCheckpointState{};
@@ -920,6 +950,56 @@ void UpdateAll(float dt) {
             }
         }
     }
+
+    // Update attached objects on local + remote peds
+    for (int i = 0; i < kMaxAttachedObjects; ++i) {
+        AttachedObjectSlot &a = g_attached[i];
+        if (!a.active) continue;
+        CObject *obj = (a.objHandle >= 0) ? CPools::GetObjectPool().GetAt(a.objHandle) : nullptr;
+        if (!obj) {
+            a.active = false;
+            a.obj = nullptr;
+            a.objHandle = -1;
+            continue;
+        }
+        bool pedValid = (a.ped == localPed);
+        if (!pedValid && a.ped) {
+            for (int p = 0; p < kMaxPlayers; ++p) {
+                if (g_players[p].streamedIn && g_players[p].ped == a.ped) { pedValid = true; break; }
+            }
+        }
+        if (!pedValid || !a.ped->m_pRwObject || !a.ped->m_nFlags.bIsVisible) {
+            obj->m_nFlags.bIsVisible = false;
+            continue;
+        }
+        a.ped->UpdateRpHAnim();
+        RpHAnimHierarchy *hier = GetAnimHierarchyFromSkinClump((RpClump *)a.ped->m_pRwObject);
+        if (!hier) { obj->m_nFlags.bIsVisible = false; continue; }
+        int idx = RpHAnimIDGetIndex(hier, a.internalBone);
+        if (idx < 0) { obj->m_nFlags.bIsVisible = false; continue; }
+
+        RwMatrix *bm = &RpHAnimHierarchyGetMatrixArray(hier)[idx];
+        RwMatrix fm = *bm;
+        RwV3d finalPos;
+        finalPos.x = bm->pos.x + bm->right.x * a.offset[0] + bm->up.x * a.offset[1] + bm->at.x * a.offset[2];
+        finalPos.y = bm->pos.y + bm->right.y * a.offset[0] + bm->up.y * a.offset[1] + bm->at.y * a.offset[2];
+        finalPos.z = bm->pos.z + bm->right.z * a.offset[0] + bm->up.z * a.offset[1] + bm->at.z * a.offset[2];
+
+        RwV3d axX = {1.0f, 0.0f, 0.0f}, axY = {0.0f, 1.0f, 0.0f}, axZ = {0.0f, 0.0f, 1.0f};
+        if (a.rot[0] != 0.0f) RwMatrixRotate(&fm, &axX, a.rot[0], rwCOMBINEPRECONCAT);
+        if (a.rot[1] != 0.0f) RwMatrixRotate(&fm, &axY, a.rot[1], rwCOMBINEPRECONCAT);
+        if (a.rot[2] != 0.0f) RwMatrixRotate(&fm, &axZ, a.rot[2], rwCOMBINEPRECONCAT);
+        fm.pos = finalPos;
+
+        CMatrix &om = obj->GetMatrix();
+        om.xx = fm.right.x * a.scale[0]; om.yx = fm.right.y * a.scale[0]; om.zx = fm.right.z * a.scale[0];
+        om.xy = fm.up.x * a.scale[1];    om.yy = fm.up.y * a.scale[1];    om.zy = fm.up.z * a.scale[1];
+        om.xz = fm.at.x * a.scale[2];    om.yz = fm.at.y * a.scale[2];    om.zz = fm.at.z * a.scale[2];
+        om.tx = fm.pos.x;                om.ty = fm.pos.y;                om.tz = fm.pos.z;
+        obj->m_nFlags.bIsVisible = true;
+        obj->UpdateRwMatrix();
+        obj->UpdateRwFrame();
+    }
 }
 
 int GatherNametags(SampNametagEntry *out, int maxCount, float maxDist) {
@@ -1177,14 +1257,15 @@ void ApplyPlayerAnimation(CPed *ped, const char *animLib, const char *animName,
         CAnimBlock *blk = CAnimManager::GetAnimationBlock(blockIdx);
         if (blk && !blk->m_loaded) {
             CStreaming::RequestAnimations(blockIdx, STRFLAG_PRIORITY_LOAD);
-            CStreaming::LoadAllRequestedModels(false);
+            CStreaming::LoadAllRequestedModels(true);
         }
         if (!blk || !blk->m_loaded) return;
     }
 
-    int32 flags = ABA_FLAG_ISPLAYING;
-    if (loop) flags |= ABA_FLAG_ISLOOPED;
-    if (!lockX || !lockY) flags |= ABA_FLAG_CANEXTRACTVELOCITY | ABA_FLAG_CANEXTRACTXVELOCITY;
+    int32 flags = ABA_FLAG_ISPARTIAL;
+    if (loop || (timeMs > 0 && !freeze)) flags |= ABA_FLAG_ISLOOPED;
+    if (lockX) flags |= ABA_FLAG_CANEXTRACTVELOCITY;
+    if (lockY) flags |= ABA_FLAG_CANEXTRACTXVELOCITY;
     if (!freeze) flags |= ABA_FLAG_ISFINISHAUTOREMOVE;
 
     int duration = (timeMs > 0) ? (int)timeMs : -1;
@@ -1193,13 +1274,62 @@ void ApplyPlayerAnimation(CPed *ped, const char *animLib, const char *animName,
     CTaskSimpleRunNamedAnim *task = new CTaskSimpleRunNamedAnim(
         animName, animLib, flags, blend, duration, false, false, false, freeze);
     if (task && ped->GetPedIntelligence()) {
-        ped->GetPedIntelligence()->GetTaskManager()->SetTask(task, CTaskManager::TASK_PRIORITY_PRIMARY, false);
+        CEventScriptCommand event(CTaskManager::TASK_PRIORITY_PRIMARY, task, false);
+        ped->GetPedIntelligence()->AddEvent(event, false);
     }
 }
 
 void ClearPlayerAnimations(CPed *ped) {
     if (!ped || !ped->GetPedIntelligence()) return;
-    ped->GetPedIntelligence()->GetTaskManager()->SetTask(nullptr, CTaskManager::TASK_PRIORITY_PRIMARY, false);
+    ped->GetPedIntelligence()->GetTaskManager()->SetTask(nullptr, CTaskManager::TASK_PRIORITY_PRIMARY, true);
+}
+
+static int SampBoneToInternalBone(int sampBone) {
+    static const int kBoneMap[19] = {
+        3, 3, 5, 22, 32, 34, 24, 41, 51, 43, 53, 52, 42, 33, 23, 31, 21, 4, 8
+    };
+    return (sampBone >= 0 && sampBone <= 18) ? kBoneMap[sampBone] : 3;
+}
+
+void SetPedAttachedObject(CPed *ped, uint32_t slot, bool create, int modelId, int sampBone,
+                          const float offset[3], const float rot[3], const float scale[3]) {
+    if (!ped) return;
+    int freeIdx = -1;
+    for (int i = 0; i < kMaxAttachedObjects; ++i) {
+        if (g_attached[i].active && g_attached[i].ped == ped && g_attached[i].slot == slot) {
+            if (CObject *o = CPools::GetObjectPool().GetAt(g_attached[i].objHandle)) {
+                CWorld::Remove(o);
+                delete o;
+            }
+            g_attached[i] = AttachedObjectSlot{};
+            freeIdx = i;
+            break;
+        }
+        if (!g_attached[i].active && freeIdx < 0) freeIdx = i;
+    }
+    if (!create || freeIdx < 0 || !EnsureModelLoaded(modelId)) return;
+
+    CObject *obj = CObject::Create(modelId, false);
+    if (!obj) return;
+    obj->ObjectCreatedBy = MISSION_OBJECT;
+    obj->SetUsesCollision(false);
+    CVector pos = ped->GetPosition();
+    obj->SetPosition(pos);
+    CWorld::Add(obj);
+
+    AttachedObjectSlot &a = g_attached[freeIdx];
+    a.active = true;
+    a.ped = ped;
+    a.slot = slot;
+    a.modelId = modelId;
+    a.internalBone = SampBoneToInternalBone(sampBone);
+    for (int k = 0; k < 3; ++k) {
+        a.offset[k] = offset ? offset[k] : 0.0f;
+        a.rot[k] = rot ? rot[k] : 0.0f;
+        a.scale[k] = (scale && scale[k] != 0.0f) ? scale[k] : 1.0f;
+    }
+    a.obj = obj;
+    a.objHandle = CPools::GetObjectPool().GetIndex(obj);
 }
 
 static void DrawCylinder3D(float cx, float cy, float cz, float radius, float height,

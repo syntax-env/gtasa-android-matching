@@ -1,5 +1,7 @@
 #include "RealLifeProtocols.h"
+#include "OutfitSystem.h"
 #include "SampVoiceClient.h"
+#include "pools/SampWorldPools.h"
 
 #include <algorithm>
 #include <chrono>
@@ -168,6 +170,8 @@ std::mutex g_clothesMutex;
 PendingCjPart g_cjParts[18];
 bool g_cjRebuildPending = false;
 bool g_cjResetPending = false;
+PlayerOutfitState g_localOutfit{};
+PlayerOutfitState g_remoteOutfits[SampWorldPools::kMaxPlayers]{};
 
 // ---------------------------------------------------------------------------
 // 3D RenderWare RwIm3D Helpers
@@ -260,7 +264,10 @@ void ResetAll() {
         for (int i = 0; i < 18; ++i) g_cjParts[i].dirty = false;
         g_cjRebuildPending = false;
         g_cjResetPending = false;
+        g_localOutfit = PlayerOutfitState{};
+        for (int i = 0; i < SampWorldPools::kMaxPlayers; ++i) g_remoteOutfits[i] = PlayerOutfitState{};
     }
+    COutfitSystem::ClearCaches();
 }
 
 void SetPlatformCallbacks(CefPacketCallbackFn onCef, VoicePacketCallbackFn onVoice) {
@@ -450,8 +457,71 @@ void OnPedClothesPacket(const uint8_t *data, size_t len) {
     } else if (sub == 2) { // SUB_REBUILD_CJ
         if (targetId == 0xFFFF) g_cjRebuildPending = true;
     } else if (sub == 5) { // SUB_RESET_ALL
-        if (targetId == 0xFFFF) g_cjResetPending = true;
+        if (targetId == 0xFFFF) {
+            g_cjResetPending = true;
+            g_localOutfit = PlayerOutfitState{};
+        } else if (targetId < SampWorldPools::kMaxPlayers) {
+            g_remoteOutfits[targetId] = PlayerOutfitState{};
+        }
+    } else if (sub == 7) { // SUB_SET_OUTFIT
+        if (off + 6 > len) return;
+        uint8_t genderMode = data[off++];
+        uint8_t skinTone = data[off++];
+        uint32_t hairRGBA = 0xFFFFFFFFu;
+        if (!ReadLE(data, len, off, hairRGBA)) return;
+        PlayerOutfitState *dst = (targetId == 0xFFFF) ? &g_localOutfit
+            : (targetId < SampWorldPools::kMaxPlayers ? &g_remoteOutfits[targetId] : nullptr);
+        if (!dst) return;
+        PlayerOutfitState next{};
+        next.genderMode = genderMode;
+        next.skinTone = skinTone;
+        next.hairColorRGBA = hairRGBA;
+        for (uint8_t s = 0; s < OutfitProtocol::SLOT_COUNT; ++s) {
+            if (off + 3 > len) break;
+            ReadLE(data, len, off, next.slots[s].itemId);
+            next.slots[s].colorIdx = data[off++];
+        }
+        for (uint8_t t = 0; t < OutfitProtocol::TATTOO_COUNT; ++t) {
+            if (off + 2 > len) break;
+            ReadLE(data, len, off, next.tattoos[t]);
+        }
+        for (uint8_t m = 0; m < OutfitProtocol::MAKEUP_COUNT; ++m) next.makeup[m] = dst->makeup[m];
+        *dst = next;
+    } else if (sub == 8) { // SUB_SET_FACE_MAKEUP
+        PlayerOutfitState *dst = (targetId == 0xFFFF) ? &g_localOutfit
+            : (targetId < SampWorldPools::kMaxPlayers ? &g_remoteOutfits[targetId] : nullptr);
+        if (!dst) return;
+        for (uint8_t m = 0; m < OutfitProtocol::MAKEUP_COUNT; ++m) {
+            if (off + 7 > len) break;
+            ReadLE(data, len, off, dst->makeup[m].itemId);
+            ReadLE(data, len, off, dst->makeup[m].colorRGBA);
+            dst->makeup[m].opacity = data[off++];
+        }
     }
+}
+
+bool OnRenderPed(void *pedPtr) {
+    if (!pedPtr) return false;
+    CPed *ped = reinterpret_cast<CPed *>(pedPtr);
+    PlayerOutfitState outfitCopy{};
+    bool active = false;
+    if (ped == CWorld::Players[0].pPed) {
+        std::lock_guard<std::mutex> lk(g_clothesMutex);
+        if (g_localOutfit.IsActive()) {
+            outfitCopy = g_localOutfit;
+            active = true;
+        }
+    } else {
+        uint16_t pid = SampWorldPools::FindPlayerId(ped);
+        if (pid < SampWorldPools::kMaxPlayers) {
+            std::lock_guard<std::mutex> lk(g_clothesMutex);
+            if (g_remoteOutfits[pid].IsActive()) {
+                outfitCopy = g_remoteOutfits[pid];
+                active = true;
+            }
+        }
+    }
+    return active ? COutfitSystem::RenderOutfitOnPed(ped, outfitCopy) : false;
 }
 
 void AddBulletTracer(float ox, float oy, float oz, float hx, float hy, float hz, uint32_t rgbaColor) {

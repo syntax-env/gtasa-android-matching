@@ -43,6 +43,9 @@
 #include "../RwStuff/VisibilityPlugins.h"
 #include "../RwStuff/handy.h"
 #include "../Event/Events.h"
+#ifdef SAMP_BUILD
+#include "../../../port/samp/samp_engine_hooks.h"
+#endif
 #include "../Task/TaskAnims.h"
 #include "../Task/TaskBasic.h"
 #include "../Task/TaskJumpFall.h"
@@ -3962,11 +3965,17 @@ void CPed::Render()
     {
         CPostEffects::InfraredVisionStoreAndSetLightsForHeatObjects(this);
         CPostEffects::NightVisionSetLights();
+#ifdef SAMP_BUILD
+        if (!SampHook_OnRenderPed(this))
+#endif
         CEntity::Render();
         CPostEffects::InfraredVisionRestoreLightsForHeatObjects();
     }
     else
     {
+#ifdef SAMP_BUILD
+        if (!SampHook_OnRenderPed(this))
+#endif
         CEntity::Render();
     }
 

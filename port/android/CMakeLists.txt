@@ -95,6 +95,7 @@ add_library(GTASA SHARED
   "${ROOT}/port/samp/pools/SampWorldPools.cpp"
   "${ROOT}/port/samp/ui/SampOverlay.cpp"
   "${ROOT}/port/samp/reallife/RealLifeProtocols.cpp"
+  "${ROOT}/port/samp/reallife/OutfitSystem.cpp"
   "${ROOT}/port/samp/reallife/OmpCefCrypto.cpp"
   "${ROOT}/port/samp/reallife/OmpCefKcp.cpp"
   "${ROOT}/port/samp/reallife/OmpCefHandshake.cpp"

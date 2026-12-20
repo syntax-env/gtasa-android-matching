@@ -443,6 +443,39 @@ void TickWorldBounds() {
     }
 }
 
+// ---------------- Attached objects ----------------
+
+void RPC_OnSetPlayerAttachedObject(RPCParameters *params) {
+    if (!params || !params->input) return;
+    RW_BS(params);
+    uint16_t playerId = 0xFFFF;
+    uint32_t slot = 0;
+    bool create = false;
+    bs.Read(playerId);
+    bs.Read(slot);
+    bs.Read(create);
+
+    // Match local or remote ped
+    CPed *ped = SampWorldPools::GetRemotePlayerPed(playerId);
+    if (!ped) ped = (CPed *)LocalPed();
+    if (!ped) return;
+
+    if (!create) {
+        SampWorldPools::SetPedAttachedObject(ped, slot, false, 0, 0, nullptr, nullptr, nullptr);
+        return;
+    }
+    uint32_t modelId = 0, boneId = 0;
+    float offset[3] = {}, rot[3] = {}, scale[3] = {1.0f, 1.0f, 1.0f};
+    uint32_t col[2] = {};
+    bs.Read(modelId);
+    bs.Read(boneId);
+    bs.Read((char *)offset, sizeof(offset));
+    bs.Read((char *)rot, sizeof(rot));
+    bs.Read((char *)scale, sizeof(scale));
+    bs.Read((char *)col, sizeof(col));
+    SampWorldPools::SetPedAttachedObject(ped, slot, true, (int)modelId, (int)boneId, offset, rot, scale);
+}
+
 // ---------------- Misc ----------------
 
 void RPC_OnConnectionRejected(RPCParameters *params) {
@@ -480,6 +513,7 @@ void RegisterWorldRpcs(RakClientInterface *rak) {
     rak->RegisterAsRemoteProcedureCall(&RPC_ExitVehicle, RPC_OnRemoteExitVehicle);
     rak->RegisterAsRemoteProcedureCall(&RPC_ChatBubble, RPC_OnChatBubble);
     rak->RegisterAsRemoteProcedureCall(&RPC_ScrSetWorldBounds, RPC_OnSetWorldBounds);
+    rak->RegisterAsRemoteProcedureCall(&RPC_ScrSetPlayerAttachedObject, RPC_OnSetPlayerAttachedObject);
     rak->RegisterAsRemoteProcedureCall(&RPC_ConnectionRejected, RPC_OnConnectionRejected);
 }
 

@@ -105,6 +105,10 @@ void SampHook_OnRender2D() {
     if (g_hooks.on_render_2d) g_hooks.on_render_2d();
 }
 
+bool SampHook_OnRenderPed(void *ped) {
+    return g_hooks.on_render_ped ? g_hooks.on_render_ped(ped) : false;
+}
+
 bool SampHook_OnTouchEvent(int type, int pointer_id, int x, int y) {
     return g_hooks.on_touch_event ? g_hooks.on_touch_event(type, pointer_id, x, y) : false;
 }
