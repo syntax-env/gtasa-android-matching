@@ -1261,7 +1261,7 @@ void ApplyPlayerAnimation(CPed *ped, const char *animLib, const char *animName,
                 CStreaming::RequestModel(0, STRFLAG_DONTDELETE | STRFLAG_PRIORITY_LOAD);
                 CStreaming::LoadAllRequestedModels(true);
             }
-            CStreaming::RequestAnimations(blockIdx, STRFLAG_PRIORITY_LOAD);
+            CStreaming::RequestAnimations(blockIdx, STRFLAG_PRIORITY_LOAD | STRFLAG_MISSION_REQUIRED);
             CStreaming::LoadAllRequestedModels(false);
         }
         if (!blk || !blk->m_loaded) {
