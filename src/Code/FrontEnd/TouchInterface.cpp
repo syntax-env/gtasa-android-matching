@@ -1331,6 +1331,12 @@ void CTouchInterface::DrawAll(bool bAfterFade)
     {
         if (m_pWidgets[ndx])
         {
+#ifdef GTASA_WINDOWS
+            // PC build uses keyboard/mouse exclusively: only draw non-touch HUD widgets
+            if (ndx != WIDGET_RADAR && ndx != WIDGET_PLAYER_INFO && ndx != WIDGET_HELP_TEXT &&
+                ndx != WIDGET_MISSION_TIMERS && ndx != WIDGET_VITAL_STATS && ndx != WIDGET_SAVE_NOTIFICATION)
+                continue;
+#endif
             CHID::SetInstanceIndex(0);
             bool bReplaces = CHID::Replaces(m_pWidgets[ndx]->GetHIDMapping());
             if (!bReplaces)
@@ -1349,11 +1355,13 @@ void CTouchInterface::DrawAll(bool bAfterFade)
         }
     }
 
+#ifndef GTASA_WINDOWS
     if (!bAfterFade)
     {
         CTapEffect::DrawAll();
         CHoldEffect::DrawAll();
     }
+#endif
 
     CWidget::DrawTitleSafeArea();
 }

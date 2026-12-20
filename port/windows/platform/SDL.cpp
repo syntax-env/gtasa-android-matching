@@ -43,15 +43,16 @@ bool NVEventEGLInit()
     Window = SDL_CreateWindow("Real Life Roleplay - Hookless SA-MP (PC)",
                               SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                               windowSize[0], windowSize[1],
-                              SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE);
+                              SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN_DESKTOP);
     if (!Window || !(Context = SDL_GL_CreateContext(Window)))
     {
         fprintf(stderr, "couldn't create SDL/ANGLE window: %s\n", SDL_GetError());
         exit(1);
     }
+    SDL_GetWindowSize(Window, &windowSize[0], &windowSize[1]);
     SDL_GL_SetSwapInterval(0);
     SDL_GL_MakeCurrent(Window, NULL);
-    printf("[GTASA-Win] SDL/ANGLE window + GLES2 context created (%dx%d)\n", windowSize[0], windowSize[1]);
+    printf("[GTASA-Win] SDL/ANGLE fullscreen window + GLES2 context created (%dx%d)\n", windowSize[0], windowSize[1]);
 #if defined(_WIN32) && defined(SAMP_BUILD)
     {
         SDL_SysWMinfo wmInfo;
@@ -406,6 +407,20 @@ int32_t NVEventGetNextEvent(NVEvent *ev, int waitMSecs)
             break;
         case SDL_KEYDOWN:
         case SDL_KEYUP:
+            if (event.type == SDL_KEYDOWN && !event.key.repeat &&
+                event.key.keysym.scancode == SDL_SCANCODE_RETURN &&
+                (event.key.keysym.mod & KMOD_ALT) && Window)
+            {
+                Uint32 flags = SDL_GetWindowFlags(Window);
+                bool isFs = (flags & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
+                SDL_SetWindowFullscreen(Window, isFs ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+                if (isFs)
+                {
+                    SDL_SetWindowSize(Window, 1280, 720);
+                    SDL_SetWindowPosition(Window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+                }
+                break;
+            }
 #if defined(_WIN32) && defined(SAMP_BUILD)
             if (event.type == SDL_KEYDOWN && !event.key.repeat && event.key.keysym.scancode == SDL_SCANCODE_F8)
             {
@@ -714,6 +729,9 @@ int main(int argc, char **argv)
     printf("[GTASA-Win] Data root: %s\n", StorageRootBuffer);
     fflush(stdout);
 
+#if defined(_WIN32)
+    SDL_SetHint("SDL_WINDOWS_DPI_AWARENESS", "permonitorv2");
+#endif
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0)
     {
         fprintf(stderr, "couldn't initialise SDL: %s\n", SDL_GetError());
@@ -721,8 +739,17 @@ int main(int argc, char **argv)
     }
     OpenControllers();
     LoadAssetNames();
-    windowSize[0] = 1280;
-    windowSize[1] = 720;
+    SDL_DisplayMode dm{};
+    if (SDL_GetDesktopDisplayMode(0, &dm) == 0 && dm.w > 0 && dm.h > 0)
+    {
+        windowSize[0] = dm.w;
+        windowSize[1] = dm.h;
+    }
+    else
+    {
+        windowSize[0] = 1920;
+        windowSize[1] = 1080;
+    }
 
 #ifdef SAMP_BUILD
     samp::RegisterClientHooks();

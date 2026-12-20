@@ -403,7 +403,8 @@ static void DrawChatWindow(float sw, float sh) {
                              ImGuiWindowFlags_NoSavedSettings;
 
     if (ImGui::Begin("##SampChat", nullptr, flags)) {
-        // Quick action bar
+#if !defined(_WIN32)
+        // Quick action bar (mobile / touch only; PC uses keyboard bindings T/F6/TAB/F8)
         if (ImGui::SmallButton(g_showChatControls ? "Hide Cmds" : "Cmds")) {
             g_showChatControls = !g_showChatControls;
         }
@@ -447,22 +448,10 @@ static void DrawChatWindow(float sw, float sh) {
             ImGui::SameLine();
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.55f, 0.78f, 0.90f));
             if (ImGui::SmallButton("CEF UI")) {
-#if defined(_WIN32)
-                std::string url = OmpCefHandshake::GetLocalHostUrl();
-                if (!url.empty()) {
-                    std::string cmd = "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --app=" + url + " --window-size=1280,720";
-                    STARTUPINFOA si{};
-                    si.cb = sizeof(si);
-                    PROCESS_INFORMATION pi{};
-                    if (CreateProcessA(nullptr, &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
-                        CloseHandle(pi.hProcess);
-                        CloseHandle(pi.hThread);
-                    }
-                }
-#endif
             }
             ImGui::PopStyleColor();
         }
+#endif
 
         float chatChildH = g_chatInputOpen ? -34.0f : 0.0f;
         ImGui::BeginChild("##ChatScroll", ImVec2(0, chatChildH), false, ImGuiWindowFlags_None);
