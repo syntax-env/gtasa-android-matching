@@ -1257,7 +1257,7 @@ void ApplyPlayerAnimation(CPed *ped, const char *animLib, const char *animName,
         CAnimBlock *blk = CAnimManager::GetAnimationBlock(blockIdx);
         if (blk && !blk->m_loaded) {
             CStreaming::RequestAnimations(blockIdx, STRFLAG_PRIORITY_LOAD);
-            CStreaming::LoadAllRequestedModels(true);
+            CStreaming::LoadAllRequestedModels(false);
         }
         if (!blk || !blk->m_loaded) {
             POOL_LOGW("ApplyPlayerAnimation: block '%s' (idx=%d) failed to load", animLib, blockIdx);
